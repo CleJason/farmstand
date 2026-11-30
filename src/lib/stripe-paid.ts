@@ -147,3 +147,41 @@ export async function checkHostedCheckout(orderId: string, sessionId: string): P
   await markCardOrderPaid(s.payment_intent, orderId);
   return true;
 }
+
+/**
+ * An unpaid card checkout the customer walked away from (closed the payment
+ * window to change their cart, or never came back): its Stripe payment is
+ * cancelled so it can't be paid later, and the order is removed so it doesn't
+ * sit in Orders as "not paid". Leaves it alone if the payment went through or
+ * is still processing. Returns true when it was removed.
+ */
+export async function abandonCardCheckout(orderId: string): Promise<boolean> {
+  const order = await prisma.order.findUnique({ where: { id: orderId } });
+  if (!order || order.status !== "PENDING" || order.paymentMethod !== "STRIPE") return false;
+  const stripe = await getStripe();
+  if (stripe && order.stripePaymentIntentId) {
+    try {
+      const intent = await stripe.paymentIntents.retrieve(order.stripePaymentIntentId);
+      if (["succeeded", "processing", "requires_capture"].includes(intent.status)) {
+        if (intent.status === "succeeded") await markCardOrderPaid(intent.id);
+        return false;
+      }
+      if (intent.status !== "canceled") await stripe.paymentIntents.cancel(intent.id);
+    } catch (err) {
+      console.error("Couldn't check/cancel the card payment", order.id, err);
+      return false;
+    }
+  }
+  const { count } = await prisma.order.deleteMany({ where: { id: order.id, status: "PENDING" } });
+  return count > 0;
+}
+
+/** Background: unpaid card checkouts older than a day (Stripe's own checkout page expires by then). */
+export async function cleanUpAbandonedCheckouts(): Promise<void> {
+  const stale = await prisma.order.findMany({
+    where: { status: "PENDING", paymentMethod: "STRIPE", createdAt: { lt: new Date(Date.now() - 25 * 60 * 60 * 1000) } },
+    select: { id: true },
+    take: 20,
+  });
+  for (const o of stale) await abandonCardCheckout(o.id).catch((err) => console.error("Cleanup failed", o.id, err));
+}

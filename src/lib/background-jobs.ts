@@ -1,6 +1,6 @@
 import { announceDueDrops } from "@/lib/drop-alerts";
 import { remindDueDrops } from "@/lib/drop-reminders";
-import { sweepCardPayments } from "@/lib/stripe-paid";
+import { cleanUpAbandonedCheckouts, sweepCardPayments } from "@/lib/stripe-paid";
 import { sendScheduled } from "@/lib/marketing-send";
 import { cancelStaleUnpaid } from "@/lib/unpaid-orders";
 import { sendDueReviewRequests } from "@/lib/review-requests";
@@ -18,6 +18,7 @@ export async function runBackgroundJobs(): Promise<void> {
     await remindDueDrops();
     await sendScheduled();
     await sweepCardPayments();
+    await cleanUpAbandonedCheckouts();
     await cancelStaleUnpaid();
     await sendDueReviewRequests();
     await issueDueRewards();

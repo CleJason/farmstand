@@ -174,13 +174,27 @@ export default function CheckoutModal({
     [stripePublishableKey]
   );
 
+  // Closed without paying (e.g. to change the cart): drop that unpaid card checkout, so
+  // going back to checkout doesn't leave a second, never-paid order behind
+  const close = () => {
+    if (paymentMethod === "STRIPE" && clientSecret) {
+      fetch(`/api/orders/${orderId}/abandon`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clientSecret }),
+        keepalive: true,
+      }).catch(() => {});
+    }
+    onClose();
+  };
+
   return (
     // Scrolls as a whole, so the card form fits even on short phone screens
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm overflow-y-auto overscroll-contain">
       <div className="min-h-full flex items-start sm:items-center justify-center p-3 sm:p-4">
       <div className="bg-white rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-2xl relative my-2">
         <button
-          onClick={onClose}
+          onClick={close}
           className="absolute top-4 right-4 text-gray-400 hover:text-gray-600 text-xl font-bold"
         >
           ✕
