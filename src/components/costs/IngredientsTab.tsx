@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { suggestGramsPerCup, UNITS } from "@/lib/costs";
+import LabelInfo from "@/components/costs/LabelInfo";
 import { amount, buttonClass, fieldClass, inputClass, shortDate, unitPrice, type IngredientRow, type TabProps } from "@/components/costs/shared";
 
 /** Every ingredient and packaging item: what it costs per unit, grams per cup, and merge/rename/delete. */
@@ -171,6 +172,7 @@ function Row({ i, all, save }: { i: IngredientRow; all: IngredientRow[]; save: T
           <option value="ml">liquid (ml, fl oz, cups…)</option>
           <option value="pc">counted (pieces)</option>
         </select>
+        <LabelInfo ing={i} save={save} />
         {merging && (
           <select
             autoFocus

@@ -9,20 +9,32 @@ import { choiceKey, linkKey } from "@/lib/costs-plan";
 const ML_PER_CUP = 236.59;
 
 export const LABEL_WARNING =
-  "Not enough for a finished label on its own: the shop stores ingredient names only. Sub-ingredients (e.g. what is in the butter or chocolate chips), allergens and net weight must come from the packages and a person. Counted items can be food (eggs) or packaging (boxes).";
+  "A person must check every label before it's used. Net weight isn't stored. Brand, sub-ingredients and allergens are what the owner typed from packages; anything listed in labelInfoNotChecked is unfinished, so don't guess it and don't treat the allergen list as complete until that list is empty. Weights are as measured going in, before baking.";
 
 const LINES = { lines: { orderBy: { position: "asc" as const }, include: { ingredient: true } } };
 type RecipeWithLines = NonNullable<Awaited<ReturnType<typeof findRecipe>>>;
 
 const findRecipe = (id: string) => prisma.recipe.findUnique({ where: { id }, include: LINES });
 
-type Ing = { name: string; baseUnit: string; gramsPerCup: number | null };
+type Ing = {
+  name: string;
+  baseUnit: string;
+  gramsPerCup: number | null;
+  brand: string | null;
+  labelContents: string | null;
+  allergens: string[];
+  allergenNote: string | null;
+  gramsPerPiece: number | null;
+  isPackaging: boolean;
+  labelChecked: boolean;
+};
 const round = (n: number) => Math.round(n * 100) / 100;
 
 /** How much an amount weighs; null = unknown (counted, or units that don't fit). */
 function gramsOf(ing: Ing, amount: number, unit: string): { grams: number | null; estimated: boolean } {
   const b = toBase(amount, unit, ing);
-  if (b.error || ing.baseUnit === "pc") return { grams: null, estimated: false };
+  if (b.error) return { grams: null, estimated: false };
+  if (ing.baseUnit === "pc") return { grams: ing.gramsPerPiece ? b.amount * ing.gramsPerPiece : null, estimated: false };
   if (ing.baseUnit === "ml") {
     const gpc = ing.gramsPerCup && ing.gramsPerCup > 0 ? ing.gramsPerCup : null;
     return { grams: b.amount * (gpc ? gpc / ML_PER_CUP : 1), estimated: !gpc };
@@ -34,8 +46,15 @@ function gramsOf(ing: Ing, amount: number, unit: string): { grams: number | null
 class Tally {
   private weighed = new Map<string, { grams: number; estimated: boolean }>();
   private other = new Map<string, { name: string; amount: number; unit: string }>();
+  private food = new Map<string, Ing>();
+  private packaging = new Set<string>();
 
   add(ing: Ing, amount: number, unit: string) {
+    if (ing.isPackaging) {
+      this.packaging.add(ing.name);
+      return;
+    }
+    this.food.set(ing.name, ing);
     const g = gramsOf(ing, amount, unit);
     if (g.grams === null) {
       const k = `${ing.name}|${unit}`;
@@ -47,13 +66,28 @@ class Tally {
     }
   }
 
+  private about(name: string) {
+    const i = this.food.get(name)!;
+    return {
+      brand: i.brand,
+      containsAsPrinted: i.labelContents,
+      allergens: i.allergens,
+      allergenNote: i.allergenNote,
+      checkedAgainstPackage: i.labelChecked,
+    };
+  }
+
   result() {
+    const foods = [...this.food.values()];
     return {
       ingredientsHeaviestFirst: [...this.weighed]
         .sort((a, b) => b[1].grams - a[1].grams)
-        .map(([name, v]) => ({ name, grams: round(v.grams), ...(v.estimated ? { weightIsEstimated: true } : {}) })),
+        .map(([name, v]) => ({ name, grams: round(v.grams), ...(v.estimated ? { weightIsEstimated: true } : {}), ...this.about(name) })),
       // Weight unknown, so these can't be put in order automatically
-      countedOrUnweighed: [...this.other.values()].map((o) => ({ ...o, amount: round(o.amount) })),
+      countedOrUnweighed: [...this.other.values()].map((o) => ({ ...o, amount: round(o.amount), ...this.about(o.name) })),
+      allergensSoFar: [...new Set(foods.flatMap((i) => i.allergens))].sort(),
+      labelInfoNotChecked: foods.filter((i) => !i.labelChecked).map((i) => i.name),
+      packagingLeftOut: [...this.packaging],
     };
   }
 }

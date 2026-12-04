@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { costRecipe, guessBaseUnit, money, UNITS, type CostIngredient } from "@/lib/costs";
+import LabelInfo from "@/components/costs/LabelInfo";
 import { buttonClass, ghostClass, fieldClass, unitPrice, type RecipeRow, type TabProps } from "@/components/costs/shared";
 
 type Line = { ingredientId: string; quantity: string; unit: string; note: string };
@@ -178,6 +179,7 @@ export default function RecipeEditor({
                       <option value="__new">+ New ingredient…</option>
                     </select>
                     {ing && <span className="block text-[11px] text-stone-400 mt-0.5">{unitPrice(ing.cost, ing.baseUnit)}</span>}
+                    {ing && <LabelInfo ing={ing} save={save} />}
                   </td>
                   <td className="py-1 pr-2">
                     <input type="number" min={0} step="any" value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} className={fieldClass} />

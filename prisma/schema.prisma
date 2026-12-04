@@ -429,6 +429,14 @@ model Ingredient {
   baseUnit    String   @default("g") // g | ml | pc
   gramsPerCup Float?   // how much 1 cup weighs, so cups/tbsp/tsp price right (and grams for liquids)
   manualCost  Float?   // $ per base unit, for things never bought through the log (e.g. labor)
+  // For food labels, from the package
+  brand         String?
+  labelContents String?  // its own ingredients as printed, e.g. "pasteurized cream, salt"
+  allergens     String[] @default([])
+  allergenNote  String?  // which nut or fish, "may contain"
+  gramsPerPiece Float?   // counted food (an egg): its weight, for ordering by weight only
+  isPackaging   Boolean  @default(false) // not food: left off labels
+  labelChecked  Boolean  @default(false) // the owner checked it against the package
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 

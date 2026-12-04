@@ -404,10 +404,14 @@ jobs:
           H=$(printf '%s' smoke-key | sha256sum | cut -d' ' -f1)
           psql "$PGURL" -c "INSERT INTO \"Setting\" (key, value, \"updatedAt\") VALUES ('MCP_KEY_HASH', '$H', now())"
           psql "$PGURL" -c "INSERT INTO \"Ingredient\" (id, name, \"baseUnit\", \"updatedAt\") VALUES ('mi1','Smoke Sugar','g',now()), ('mi2','Smoke Flour','g',now()), ('mi3','Smoke Egg','pc',now())"
+          psql "$PGURL" -c "INSERT INTO \"Ingredient\" (id, name, \"baseUnit\", \"isPackaging\", \"updatedAt\") VALUES ('mi4','Smoke Box','pc',true,now())"
+          psql "$PGURL" -c "UPDATE \"Ingredient\" SET brand = 'Smoke Mills', \"labelContents\" = 'wheat flour, niacin', allergens = ARRAY['Wheat'], \"labelChecked\" = true WHERE id = 'mi2'"
+          psql "$PGURL" -c "UPDATE \"Ingredient\" SET \"gramsPerPiece\" = 50, allergens = ARRAY['Egg'] WHERE id = 'mi3'"
           psql "$PGURL" -c "INSERT INTO \"Recipe\" (id, name, \"yieldCount\", \"yieldLabel\", \"updatedAt\") VALUES ('mr1','Smoke Rolls',8,'rolls',now())"
           psql "$PGURL" -c "INSERT INTO \"RecipeLine\" (id, \"recipeId\", \"ingredientId\", quantity, unit, position) VALUES ('ml1','mr1','mi1',200,'g',0), ('ml2','mr1','mi2',1,'kg',1), ('ml3','mr1','mi3',2,'pc',2)"
           psql "$PGURL" -c "INSERT INTO \"Product\" (id, name, price, \"updatedAt\") VALUES ('mp1','Smoke Four Pack',1000,now())"
           psql "$PGURL" -c "INSERT INTO \"RecipeLink\" (id, name, \"recipeId\", \"itemsPerUnit\") VALUES ('mk1','smoke four pack','mr1',4)"
+          psql "$PGURL" -c "INSERT INTO \"RecipeLink\" (id, name, \"ingredientId\", \"itemsPerUnit\") VALUES ('mk2','smoke four pack','mi4',1)"
           c=$(code -H 'Authorization: Bearer wrong' -d "$LIST"); echo "wrong key -> $c"; [ "$c" = "401" ] || exit 1
           c=$(code -H 'Authorization: Bearer smoke-key' -H 'Origin: https://evil.example' -d "$LIST"); echo "from a web page -> $c"; [ "$c" = "403" ] || exit 1
           c=$(code -H 'Authorization: Bearer smoke-key' -d '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}'); cat /tmp/m.json; echo; [ "$c" = "200" ] && [ "$(jq -r .result.protocolVersion /tmp/m.json)" = "2025-06-18" ] || exit 1
@@ -415,10 +419,13 @@ jobs:
           c=$(code -H 'Authorization: Bearer smoke-key' -d "$LIST"); [ "$(jq '.result.tools | length' /tmp/m.json)" = "4" ] || { cat /tmp/m.json; exit 1; }
           call() { code -H 'Authorization: Bearer smoke-key' -d "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":{\"name\":\"$2\"}}}"; }
           call get_recipe "smoke rolls"; jq -r '.result.content[0].text' /tmp/m.json > /tmp/r.json; cat /tmp/r.json
-          [ "$(jq -c '[.wholeBatch.ingredientsHeaviestFirst[] | [.name, .grams]]' /tmp/r.json)" = '[["Smoke Flour",1000],["Smoke Sugar",200]]' ] || exit 1
-          [ "$(jq -r '.wholeBatch.countedOrUnweighed[0].name' /tmp/r.json)" = "Smoke Egg" ] || exit 1
+          [ "$(jq -c '[.wholeBatch.ingredientsHeaviestFirst[] | [.name, .grams]]' /tmp/r.json)" = '[["Smoke Flour",1000],["Smoke Sugar",200],["Smoke Egg",100]]' ] || exit 1
+          [ "$(jq -r '.wholeBatch.ingredientsHeaviestFirst[0].brand' /tmp/r.json)" = "Smoke Mills" ] || exit 1
+          [ "$(jq -c '.wholeBatch.allergensSoFar' /tmp/r.json)" = '["Egg","Wheat"]' ] || exit 1
+          [ "$(jq -c '.wholeBatch.labelInfoNotChecked | sort' /tmp/r.json)" = '["Smoke Egg","Smoke Sugar"]' ] || exit 1
           call get_product "Smoke Four Pack"; jq -r '.result.content[0].text' /tmp/m.json > /tmp/p.json; cat /tmp/p.json
-          [ "$(jq -c '[.inOne.ingredientsHeaviestFirst[] | [.name, .grams]]' /tmp/p.json)" = '[["Smoke Flour",500],["Smoke Sugar",100]]' ] || exit 1
+          [ "$(jq -c '[.inOne.ingredientsHeaviestFirst[] | [.name, .grams]]' /tmp/p.json)" = '[["Smoke Flour",500],["Smoke Sugar",100],["Smoke Egg",50]]' ] || exit 1
+          [ "$(jq -c '.inOne.packagingLeftOut' /tmp/p.json)" = '["Smoke Box"]' ] || exit 1
           call get_recipe "no such thing"; [ "$(jq -r .result.isError /tmp/m.json)" = "true" ] || exit 1
           call toString x; [ "$(jq -r .error.code /tmp/m.json)" = "-32602" ] || exit 1
           psql "$PGURL" -c "DELETE FROM \"Product\" WHERE id = 'mp1'"
