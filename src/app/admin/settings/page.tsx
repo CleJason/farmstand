@@ -6,6 +6,7 @@ import PaymentSettings from "@/components/PaymentSettings";
 import AndroidAppSettings from "@/components/AndroidAppSettings";
 import EmailSettings from "@/components/EmailSettings";
 import SiteUrlSettings from "@/components/SiteUrlSettings";
+import McpSettings from "@/components/McpSettings";
 import Link from "next/link";
 
 export default function AdminSettingsPage() {
@@ -111,6 +112,17 @@ export default function AdminSettingsPage() {
           <p className="text-xs text-stone-500 mt-0.5">For the admin app (APK) built on GitHub.</p>
         </div>
         <AndroidAppSettings />
+      </section>
+
+      <section className="bg-white rounded-xl border border-stone-200 p-5 max-w-xl space-y-4">
+        <div>
+          <h2 className="text-sm font-semibold text-stone-900">Recipe connection for bots (MCP)</h2>
+          <p className="text-xs text-stone-500 mt-0.5">
+            Lets your own bots look up recipes, ingredients and products, e.g. to make labels. They can&apos;t change
+            anything, and can&apos;t see costs, customers or orders.
+          </p>
+        </div>
+        <McpSettings />
       </section>
     </div>
   );
