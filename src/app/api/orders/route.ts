@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { fireNotification } from "@/lib/notifications";
 import { getStripe, labelStripePayment } from "@/lib/stripe";
+import { abandonEarlierCheckouts } from "@/lib/stripe-paid";
 import { getSetting } from "@/lib/settings";
 import { DiscountError, evaluateDiscount, normalizeCode } from "@/lib/discounts";
 import { evaluateGift, GiftError, normalizeGiftCode } from "@/lib/gift";
@@ -268,6 +269,17 @@ export async function POST(req: Request) {
     }
 
     const orderInput = { type, dropId, pickupSlotId, pickupTime, items };
+
+    // Starting checkout again (back button, refresh, retried card, switched to
+    // Venmo): drop this customer's earlier unpaid card checkout for the same drop
+    // first, so it doesn't linger as an extra order or hold stock against them
+    await abandonEarlierCheckouts({
+      type,
+      dropId: type === "DROP" ? dropId : null,
+      email: guestEmail || session?.user?.email,
+      phone: guestPhone,
+      userId: session?.user?.id,
+    }).catch((err) => console.error("[orders] earlier checkout cleanup failed:", err));
 
     // Real prices + stock/pickup checks, then the discount code (if any)
     const price = async (db: Prisma.TransactionClient) => {

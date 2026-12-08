@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getStripe } from "@/lib/stripe";
 import { fireNotification, itemsWithNames, notificationItems } from "@/lib/notifications";
@@ -167,6 +168,19 @@ export async function abandonCardCheckout(orderId: string): Promise<boolean> {
         return false;
       }
       if (intent.status !== "canceled") await stripe.paymentIntents.cancel(intent.id);
+      // Also paid (or still payable) on Stripe's own checkout page? That has its own payment.
+      const sessions = await stripe.checkout.sessions.list({
+        limit: 100,
+        created: { gt: Math.floor(Date.now() / 1000) - 2 * 24 * 60 * 60 },
+      });
+      for (const s of sessions.data.filter((x) => x.metadata?.orderId === order.id)) {
+        if (s.payment_status === "paid" && typeof s.payment_intent === "string") {
+          await markCardOrderPaid(s.payment_intent, order.id);
+          return false;
+        }
+        if (s.status === "complete") return false; // paid, still clearing
+        if (s.status === "open") await stripe.checkout.sessions.expire(s.id);
+      }
     } catch (err) {
       console.error("Couldn't check/cancel the card payment", order.id, err);
       return false;
@@ -184,4 +198,43 @@ export async function cleanUpAbandonedCheckouts(): Promise<void> {
     take: 20,
   });
   for (const o of stale) await abandonCardCheckout(o.id).catch((err) => console.error("Cleanup failed", o.id, err));
+}
+
+/**
+ * The same customer starting checkout again (back button, page refresh, card
+ * declined and retried, switched to Venmo): their earlier unpaid card checkouts
+ * for the same drop (or Porch Pickup) are dropped, so only the newest one is
+ * left and they don't hold stock against themselves. Matched by email, phone or
+ * account. Paid or still-processing payments are never touched.
+ */
+export async function abandonEarlierCheckouts(who: {
+  type: string;
+  dropId: string | null;
+  email?: string | null;
+  phone?: string | null;
+  userId?: string | null;
+}): Promise<number> {
+  const email = who.email?.trim();
+  const phone = who.phone?.replace(/\D/g, "").slice(-10);
+  const match: Prisma.OrderWhereInput[] = [];
+  if (email) match.push({ guestEmail: { equals: email, mode: "insensitive" } });
+  if (who.userId) match.push({ userId: who.userId });
+  if (phone && phone.length === 10) match.push({ guestPhone: { endsWith: phone } });
+  if (!match.length) return 0;
+  const earlier = await prisma.order.findMany({
+    where: {
+      status: "PENDING",
+      paymentMethod: "STRIPE",
+      type: who.type,
+      dropId: who.dropId,
+      OR: match,
+    },
+    select: { id: true },
+    take: 20,
+  });
+  let removed = 0;
+  for (const o of earlier) {
+    if (await abandonCardCheckout(o.id).catch((err) => (console.error("Couldn't drop earlier checkout", o.id, err), false))) removed++;
+  }
+  return removed;
 }
