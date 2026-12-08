@@ -23,6 +23,9 @@ We collect personal information when you place an order, buy or use a gift card,
 - Information related to questions or support requests you send us
 - Basic technical information your browser sends, such as your IP address, and a sign-in cookie if you sign in
 
+## Cookies and saved carts
+We don't use advertising or tracking cookies. If you sign in, a cookie keeps you signed in. While you shop, your cart, pickup time and contact details are saved in your own browser for up to 3 days, so they aren't lost if you refresh or come back later. This information stays on your device, isn't shared, and isn't used for tracking. It is cleared once your order is paid, and you can clear it at any time by clearing your browser's site data.
+
 ## How we use your information
 - To process and fulfill your orders and arrange pickup
 - To send order confirmations, pickup reminders and updates by email or text message
