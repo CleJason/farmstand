@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { fireNotification } from "@/lib/notifications";
 import { getStripe, labelStripePayment } from "@/lib/stripe";
-import { abandonEarlierCheckouts } from "@/lib/stripe-paid";
+import { abandonCardCheckout, abandonEarlierCheckouts, markCardOrderPaid, reuseCheckout } from "@/lib/stripe-paid";
 import { getSetting } from "@/lib/settings";
 import { DiscountError, evaluateDiscount, normalizeCode } from "@/lib/discounts";
 import { evaluateGift, GiftError, normalizeGiftCode } from "@/lib/gift";
@@ -130,7 +130,7 @@ function checkStock(name: string, quantity: number, remaining: number) {
  */
 async function priceOrder(
   db: Prisma.TransactionClient,
-  input: { type: string; dropId?: string; pickupSlotId?: string; pickupTime?: string; items: unknown }
+  input: { type: string; dropId?: string; pickupSlotId?: string; pickupTime?: string; items: unknown; resumingId?: string }
 ): Promise<{ lines: PricedLine[]; pickupTime: Date | null }> {
   if (input.type === "FARMSTAND") {
     if (await standClosedUntil()) throw new OrderError("Porch Pickup isn't open yet");
@@ -227,7 +227,13 @@ async function priceOrder(
   // paying for the last one at the same time don't both get it
   const held = new Map<string, number>();
   const checkingOut = await db.order.findMany({
-    where: { dropId: drop.id, status: "PENDING", createdAt: { gt: new Date(Date.now() - CHECKOUT_HOLD_MS) } },
+    where: {
+      dropId: drop.id,
+      status: "PENDING",
+      createdAt: { gt: new Date(Date.now() - CHECKOUT_HOLD_MS) },
+      // The checkout being updated doesn't hold items against itself
+      ...(input.resumingId ? { id: { not: input.resumingId } } : {}),
+    },
     select: { items: { select: { dropProductId: true, quantity: true } } },
   });
   for (const o of checkingOut) {
@@ -268,7 +274,24 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Invalid payment method" }, { status: 400 });
     }
 
-    const orderInput = { type, dropId, pickupSlotId, pickupTime, items };
+    // Their own unpaid card checkout from before (proven by its client secret, which
+    // only their browser has): reused, with the new cart, instead of starting another
+    const resumeId = typeof data.resume?.orderId === "string" ? data.resume.orderId : null;
+    const resuming =
+      paymentMethod === "STRIPE" && resumeId
+        ? await prisma.order.findFirst({
+            where: {
+              id: resumeId,
+              status: "PENDING",
+              paymentMethod: "STRIPE",
+              type,
+              dropId: type === "DROP" ? dropId : null,
+              stripeClientSecret: String(data.resume?.clientSecret ?? "") || "-",
+            },
+          })
+        : null;
+
+    const orderInput = { type, dropId, pickupSlotId, pickupTime, items, resumingId: resuming?.id };
 
     // Starting checkout again (back button, refresh, retried card, switched to
     // Venmo): drop this customer's earlier unpaid card checkout for the same drop
@@ -279,6 +302,7 @@ export async function POST(req: Request) {
       email: guestEmail || session?.user?.email,
       phone: guestPhone,
       userId: session?.user?.id,
+      keepId: resuming?.id,
     }).catch((err) => console.error("[orders] earlier checkout cleanup failed:", err));
 
     // Real prices + stock/pickup checks, then the discount code (if any)
@@ -365,6 +389,37 @@ export async function POST(req: Request) {
           { status: 400 }
         );
       }
+      if (resuming?.stripePaymentIntentId && (await reuseCheckout(stripe, resuming.id))) {
+        const intent = await stripe.paymentIntents.retrieve(resuming.stripePaymentIntentId);
+        if (["succeeded", "processing"].includes(intent.status)) {
+          // Already paid (the confirmation just hadn't arrived): don't charge them twice
+          if (intent.status === "succeeded") await markCardOrderPaid(intent.id, resuming.id);
+          return NextResponse.json({ orderId: resuming.id, clientSecret: null, paymentMethod: "STRIPE", total: resuming.total, status: "PAID" });
+        }
+        if (["requires_payment_method", "requires_confirmation", "requires_action"].includes(intent.status)) {
+          if (intent.amount !== base.total) {
+            await stripe.paymentIntents.update(intent.id, { amount: base.total });
+          }
+          const { items: lineItems, ...fields } = base;
+          const order = await prisma.order.update({
+            where: { id: resuming.id },
+            // createdAt restarts the short stock hold and the day-old cleanup
+            data: { ...fields, createdAt: new Date(), items: { deleteMany: {}, create: lineItems.create } },
+            include,
+          });
+          await labelStripePayment(stripe, intent.id, order.id, guestName);
+          return NextResponse.json({
+            orderId: order.id,
+            clientSecret: resuming.stripeClientSecret,
+            paymentMethod: order.paymentMethod,
+            total: order.total,
+            status: order.status,
+          });
+        }
+      }
+      // Couldn't reuse it (already paying, or gone): replace it with a fresh checkout
+      if (resuming) await abandonCardCheckout(resuming.id).catch(() => false);
+
       const paymentIntent = await stripe.paymentIntents.create({
         amount: base.total,
         currency: "usd",

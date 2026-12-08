@@ -213,6 +213,7 @@ export async function abandonEarlierCheckouts(who: {
   email?: string | null;
   phone?: string | null;
   userId?: string | null;
+  keepId?: string | null; // the checkout being reused
 }): Promise<number> {
   const email = who.email?.trim();
   const phone = who.phone?.replace(/\D/g, "").slice(-10);
@@ -228,6 +229,7 @@ export async function abandonEarlierCheckouts(who: {
       type: who.type,
       dropId: who.dropId,
       OR: match,
+      ...(who.keepId ? { id: { not: who.keepId } } : {}),
     },
     select: { id: true },
     take: 20,
@@ -237,4 +239,26 @@ export async function abandonEarlierCheckouts(who: {
     if (await abandonCardCheckout(o.id).catch((err) => (console.error("Couldn't drop earlier checkout", o.id, err), false))) removed++;
   }
   return removed;
+}
+
+
+/**
+ * Before reusing an unpaid card checkout for a changed cart: if it was paid on
+ * Stripe's own checkout page it's marked paid and can't be reused (false);
+ * otherwise any open checkout page for it (old amount) is closed.
+ */
+export async function reuseCheckout(stripe: NonNullable<Awaited<ReturnType<typeof getStripe>>>, orderId: string): Promise<boolean> {
+  const sessions = await stripe.checkout.sessions.list({
+    limit: 100,
+    created: { gt: Math.floor(Date.now() / 1000) - 2 * 24 * 60 * 60 },
+  });
+  for (const s of sessions.data.filter((x) => x.metadata?.orderId === orderId)) {
+    if (s.payment_status === "paid" && typeof s.payment_intent === "string") {
+      await markCardOrderPaid(s.payment_intent, orderId);
+      return false;
+    }
+    if (s.status === "complete") return false;
+    if (s.status === "open") await stripe.checkout.sessions.expire(s.id);
+  }
+  return true;
 }

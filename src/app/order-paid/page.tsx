@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useText } from "@/components/SiteProvider";
 import SpamHint from "@/components/SpamHint";
+import { forgetAllCarts } from "@/lib/saved-cart";
 
 /** Where Stripe's checkout page sends customers back: confirm the payment and say thanks. */
 function OrderPaid() {
@@ -31,6 +32,7 @@ function OrderPaid() {
       if (stop) return;
       if (res.paid) {
         setState("paid");
+        forgetAllCarts(); // paid on Stripe's page: their saved cart is done
         if (res.type === "DROP") {
           fetch(`/api/orders/${orderId}/pickup`)
             .then((r) => r.json())

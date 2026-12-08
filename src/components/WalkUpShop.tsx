@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { formatPrice } from "@/lib/utils";
 import CheckoutModal from "@/components/CheckoutModal";
+import { forget, loadSaved, type OpenCheckout, save } from "@/lib/saved-cart";
 import ContactDetailsModal, { type ContactDetails } from "@/components/ContactDetailsModal";
 import { useSite, useText, useViewer } from "@/components/SiteProvider";
 import DiscountInput, { type AppliedDiscount } from "@/components/DiscountInput";
@@ -14,6 +15,9 @@ import SpamHint from "@/components/SpamHint";
 import { StoreHeader } from "@/components/StoreChrome";
 import StandHours from "@/components/StandHours";
 import StandAlertsSignup from "@/components/StandAlertsSignup";
+
+const CART_KEY = "fs-cart:walkup";
+const CHECKOUT_KEY = "fs-checkout:walkup";
 
 interface FarmstandItem {
   id: string;
@@ -72,6 +76,13 @@ export default function WalkUpShop() {
 
   const [submitting, setSubmitting] = useState(false);
   const [completed, setCompleted] = useState(false);
+  const [restored, setRestored] = useState(false);
+
+  useEffect(() => {
+    if (!restored) return;
+    if (completed) forget(CART_KEY, CHECKOUT_KEY);
+    else save(CART_KEY, Object.keys(cart).length ? cart : null);
+  }, [restored, completed, cart]);
 
   useEffect(() => {
     async function loadData() {
@@ -83,7 +94,15 @@ export default function WalkUpShop() {
         const itemsData = await itemsRes.json();
         const settingsData = await settingsRes.json();
 
-        setItems(itemsData.filter((i: FarmstandItem) => i.available));
+        const available: FarmstandItem[] = itemsData.filter((i: FarmstandItem) => i.available);
+        setItems(available);
+        // Cart kept on this device: refresh or back button doesn't empty it
+        const saved = loadSaved<{ [id: string]: number }>(CART_KEY);
+        if (saved) {
+          const ids = new Set(available.map((i) => i.id));
+          setCart(Object.fromEntries(Object.entries(saved).filter(([id, q]) => ids.has(id) && Number(q) > 0)));
+        }
+        setRestored(true);
         setPaymentSettings(settingsData);
         if (!settingsData.hasStripe) {
           if (settingsData.venmoUsername) setPaymentMethod("VENMO");
@@ -147,12 +166,15 @@ export default function WalkUpShop() {
           guestName: details.name.trim() || null,
           guestEmail: details.email.trim() || null,
           guestPhone: details.phone || null,
+          // Their unpaid card checkout from before: updated and reused instead of a new one
+          resume: loadSaved<OpenCheckout>(CHECKOUT_KEY),
         }),
       });
 
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to create order");
       setShowDetails(false);
+      save(CHECKOUT_KEY, data.clientSecret ? { orderId: data.orderId, clientSecret: data.clientSecret } : null);
       if (standOptIn && (details.phone || details.email)) {
         fetch("/api/subscribe", {
           method: "POST",

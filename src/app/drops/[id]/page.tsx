@@ -17,6 +17,7 @@ import ProductDetails from "@/components/ProductDetails";
 import { addOnsKey, productAddOns } from "@/lib/addons";
 import SpamHint from "@/components/SpamHint";
 import Countdown from "@/components/Countdown";
+import { forget, loadSaved, type OpenCheckout, save } from "@/lib/saved-cart";
 import { type BoxPick, describePicks, dropBoxGroups, dropBoxOptions, isBox, picksKey, productBoxGroups } from "@/lib/box";
 
 interface DropDetails {
@@ -105,6 +106,10 @@ export default function DropDetailPage() {
   const [submitting, setSubmitting] = useState(false);
   const [completed, setCompleted] = useState(false);
   const [pickupInfo, setPickupInfo] = useState<{ paid: boolean; address?: string | null } | null>(null);
+  // Cart kept on this device (see saved-cart): restored once the drop loads, then saved on every change
+  const cartKey = `fs-cart:drop:${id}`;
+  const checkoutKey = `fs-checkout:drop:${id}`;
+  const [restored, setRestored] = useState(false);
 
   useEffect(() => {
     async function load() {
@@ -119,6 +124,20 @@ export default function DropDetailPage() {
         setDrop(dropRes.ok ? dropData : null);
         if (dropRes.ok && dropData.pickupSlots?.length === 1) {
           selectSlot(dropData.pickupSlots[0]);
+        }
+        if (dropRes.ok) {
+          const saved = loadSaved<{ cart: CartLine[]; slotId: string; time: string; details: ContactDetails }>(cartKey);
+          if (saved) {
+            const ids = new Set((dropData.dropProducts as { id: string }[]).map((d) => d.id));
+            setCart((saved.cart ?? []).filter((l) => ids.has(l.dropProductId)));
+            const slot = (dropData.pickupSlots as { id: string }[]).find((x) => x.id === saved.slotId);
+            if (slot) {
+              setSelectedSlotId(saved.slotId);
+              setSelectedTime(saved.time ?? "");
+            }
+            if (saved.details) setDetails((d) => ({ ...saved.details, email: saved.details.email || d.email }));
+          }
+          setRestored(true);
         }
 
         setPaymentSettings(settingsData);
@@ -143,6 +162,12 @@ export default function DropDetailPage() {
   }
 
   const selectedSlot = drop?.pickupSlots.find((s) => s.id === selectedSlotId);
+
+  useEffect(() => {
+    if (!restored) return;
+    if (completed) forget(cartKey, checkoutKey);
+    else save(cartKey, cart.length ? { cart, slotId: selectedSlotId, time: selectedTime, details } : null);
+  }, [restored, completed, cart, selectedSlotId, selectedTime, details, cartKey, checkoutKey]);
 
   // How many of a product are in the cart, across all of its boxes
   const qtyInCart = (dropProductId: string) =>
@@ -232,12 +257,15 @@ export default function DropDetailPage() {
           guestName: details.name.trim(),
           guestEmail: details.email.trim(),
           guestPhone: details.phone || null,
+          // Their unpaid card checkout from before: updated and reused instead of a new one
+          resume: loadSaved<OpenCheckout>(checkoutKey),
         }),
       });
 
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Order failed");
       setShowDetails(false);
+      save(checkoutKey, data.clientSecret ? { orderId: data.orderId, clientSecret: data.clientSecret } : null);
 
       // Fully paid by gift card: nothing more to pay
       if (data.status === "PAID") {
