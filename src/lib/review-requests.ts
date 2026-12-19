@@ -44,6 +44,42 @@ export async function hasReviewed(email: string) {
   return (await prisma.review.count({ where: { email } })) > 0;
 }
 
+type Person = { emails: Set<string>; phones: Set<string> };
+const lower = (e: string | null | undefined) => (e ?? "").trim().toLowerCase();
+
+/** Every email and number we know for this customer (customer records keep older ones). */
+async function whoIs(email: string, phone: string): Promise<Person> {
+  const emails = new Set([email].filter(Boolean));
+  const phones = new Set([phone].filter(Boolean));
+  const contacts = await prisma.contact.findMany({ select: { email: true, phone: true, otherEmails: true, otherPhones: true } });
+  for (const c of contacts) {
+    const ce = [c.email, ...c.otherEmails].map(lower).filter(Boolean);
+    const cp = [c.phone, ...c.otherPhones].map(phoneKey).filter(Boolean);
+    if ((email && ce.includes(email)) || (phone && cp.includes(phone))) {
+      ce.forEach((e) => emails.add(e));
+      cp.forEach((p) => phones.add(p));
+    }
+  }
+  return { emails, phones };
+}
+
+/** Whether this customer has ever left a review, by any of their emails or numbers. Then they're never asked again. */
+async function alreadyReviewed({ emails, phones }: Person): Promise<boolean> {
+  if (emails.size && (await prisma.review.count({ where: { email: { in: [...emails] } } }))) return true;
+  if (!phones.size) return false;
+  // Left from a link that went to their phone: look at whose order or invitation it was
+  const [reviews, invites] = await Promise.all([
+    prisma.review.findMany({ where: { orderId: { not: null } }, select: { orderId: true } }),
+    prisma.reviewInvite.findMany({ where: { reviewId: { not: null }, phone: { not: null } }, select: { phone: true } }),
+  ]);
+  if (invites.some((i) => phones.has(phoneKey(i.phone)))) return true;
+  const orders = await prisma.order.findMany({
+    where: { id: { in: reviews.map((r) => r.orderId!) } },
+    select: { guestPhone: true, user: { select: { phone: true } } },
+  });
+  return orders.some((o) => phones.has(phoneKey(o.guestPhone || o.user?.phone)));
+}
+
 // No 0/O/1/I so codes are easy to read and type
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 export function generateRewardCode() {
@@ -57,7 +93,8 @@ export type ReviewRequestResult = { sent: boolean; via?: "email" | "text" | "bot
  * Sends the review link if this customer is due one: called when an order is
  * marked Picked Up. `force` (the owner's "Ask for a review" button) skips the
  * once-every-N-days limit and works on any paid order, and re-sends the same
- * link if this order was asked before; "don't ask me" and STOP still count.
+ * link if this order was asked before; "don't ask me", STOP and having left a
+ * review before still count: someone who reviewed is never asked again.
  */
 export async function maybeRequestReview(orderId: string, { force = false } = {}): Promise<ReviewRequestResult> {
   const order = await prisma.order.findUnique({
@@ -74,6 +111,9 @@ export async function maybeRequestReview(orderId: string, { force = false } = {}
   const phone = phoneKey(order.guestPhone || order.user?.phone);
   if (!email && !phone) return { sent: false, reason: "No email or phone on this order" };
 
+  const person = await whoIs(email, phone);
+  if (await alreadyReviewed(person)) return { sent: false, reason: "They've already left a review" };
+
   const { days, percent } = await reviewSettings();
   const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
   // They asked not to be asked for reviews
@@ -82,26 +122,27 @@ export async function maybeRequestReview(orderId: string, { force = false } = {}
   }
 
   if (!force) {
-    // Asked (by email or text) or reviewed recently: not this time
+    // Asked (by email or text) recently: not this time
     const asked = await prisma.order.findMany({
       where: { reviewRequestedAt: { gte: since } },
       select: { guestEmail: true, guestPhone: true, user: { select: { email: true, phone: true } } },
     });
     const same = (o: (typeof asked)[number]) =>
-      (email && [o.guestEmail, o.user?.email].some((e) => e?.trim().toLowerCase() === email)) ||
-      (phone && [o.guestPhone, o.user?.phone].some((p) => phoneKey(p) === phone));
-    if (asked.some(same)) return { sent: false, reason: `Asked within the last ${days} days` };
-    if (email && (await prisma.review.count({ where: { email, createdAt: { gte: since } } }))) {
-      return { sent: false, reason: `Reviewed within the last ${days} days` };
+      [o.guestEmail, o.user?.email].some((e) => person.emails.has(lower(e))) ||
+      [o.guestPhone, o.user?.phone].some((p) => person.phones.has(phoneKey(p)));
+    const invited = await prisma.reviewInvite.findMany({ where: { sentAt: { gte: since } }, select: { email: true, phone: true } });
+    if (asked.some(same) || invited.some((i) => person.emails.has(lower(i.email)) || person.phones.has(phoneKey(i.phone)))) {
+      return { sent: false, reason: `Asked within the last ${days} days` };
     }
   }
 
   const how = await channels(email, phone);
-  if (!how) return { sent: false, reason: "They replied STOP and have no email" };
+  if (!how) return { sent: false, reason: "They opted out (STOP, or don't ask for reviews)" };
 
   const token = order.reviewToken ?? crypto.randomBytes(18).toString("base64url");
   await prisma.order.update({ where: { id: order.id }, data: { reviewToken: token, reviewRequestedAt: new Date(), reviewVia: how.via, reviewDueAt: null } });
-  await sendReviewLink({ token, email, phone, how, name: order.user?.name ?? null, products: orderProductNames(order.items), percent });
+  // The thank-you code goes to the order's email, so it's only offered when there is one
+  await sendReviewLink({ token, how, name: order.guestName || order.user?.name || null, products: orderProductNames(order.items), percent: email ? percent : 0 });
   return { sent: true, via: how.via };
 }
 
@@ -136,51 +177,63 @@ export async function sendDueReviewRequests() {
   }
 }
 
+type Channels = { email: string | null; text: string | null; via: "email" | "text" | "both" };
+
 /**
- * How to reach them: email, plus a text when they gave only a phone or chose
- * texts for alerts (never after STOP); texts-only people get just the text.
- * null = no way (STOP and no email).
+ * How to reach them: the way they chose for alerts (text, email or both),
+ * using the email or number they signed up with when the order has none. No
+ * choice made: email, or a text if a phone is all we have. Never a text after
+ * STOP (email instead). null = no way.
  */
-async function channels(email: string, phone: string) {
-  const subs = await prisma.subscriber.findMany({ where: { OR: [...(email ? [{ email }] : []), { phone: { not: null } }] } });
-  const sub = subs.find((s) => (email && s.email === email) || (phone && phoneKey(s.phone) === phone));
-  const text = !!phone && !(await isOptedOut(phone)) && (!email || sub?.dropVia === "text" || sub?.dropVia === "both");
-  const sendEmail = !!email && !(text && sub?.dropVia === "text");
-  if (!sendEmail && !text) return null;
-  return { email: sendEmail, text, via: (sendEmail && text ? "both" : sendEmail ? "email" : "text") as "email" | "text" | "both" };
+async function channels(email: string, phone: string): Promise<Channels | null> {
+  const subs = (await prisma.subscriber.findMany({ where: { OR: [...(email ? [{ email }] : []), { phone: { not: null } }] } })).filter(
+    (s) => (!!email && s.email === email) || (!!phone && phoneKey(s.phone) === phone)
+  );
+  const chose = subs.map((s) => s.dropVia || (s.standAlerts ? s.standVia : null)).filter(Boolean);
+  const toEmail = email || subs.find((s) => s.email)?.email || "";
+  const number = phone || subs.map((s) => phoneKey(s.phone)).find(Boolean) || "";
+  const toPhone = number && !(await isOptedOut(number)) ? number : "";
+  const wantsText = chose.some((v) => v === "text" || v === "both");
+  const wantsEmail = chose.some((v) => v === "email" || v === "both");
+
+  let text = wantsText && !!toPhone;
+  let mail = wantsEmail && !!toEmail;
+  // No choice, or the way they chose can't be used
+  if (!text && !mail) {
+    mail = !!toEmail;
+    text = !mail && !!toPhone;
+  }
+  if (mail && (await prisma.reviewOptOut.findUnique({ where: { email: toEmail } }))) return null;
+  if (!mail && !text) return null;
+  return { email: mail ? toEmail : null, text: text ? toPhone : null, via: mail && text ? "both" : mail ? "email" : "text" };
 }
 
 /** The review link by email (n8n) and/or text (waits for texting hours). */
 async function sendReviewLink({
   token,
-  email,
-  phone,
   how,
   name,
   products,
   percent,
 }: {
   token: string;
-  email: string;
-  phone: string;
-  how: { email: boolean; text: boolean };
+  how: Channels;
   name: string | null;
   products: string[];
-  percent: number;
+  percent: number; // thank-you discount to offer (0 = none)
 }) {
   const appUrl = await getSetting("APP_URL", process.env.NEXT_PUBLIC_APP_URL || "");
   const reviewUrl = `${appUrl}/review?token=${token}`;
-  const reward = email && (await hasReviewed(email)) ? 0 : percent;
   if (how.email) {
     await fireNotification("review.requested", {
-      customerEmail: email,
+      customerEmail: how.email,
       customerName: name,
       products,
       reviewUrl,
       // "Don't ask me for reviews" link at the bottom of the email
       optOutUrl: `${appUrl}/review/stop?token=${token}`,
       // Offered only on their first review
-      rewardPercent: reward,
+      rewardPercent: percent,
     });
   }
   if (how.text) {
@@ -193,18 +246,18 @@ async function sendReviewLink({
       name: name?.trim().split(/\s+/)[0] || "there",
       item: what,
       link: reviewUrl,
-      reward: reward ? `Your first review gets ${reward}% off your next order.` : "",
+      reward: percent ? `Your first review gets ${percent}% off your next order.` : "",
     });
     const smsMessage = `${shop ? `${shop}: ` : ""}${body.replace(/\s+/g, " ").trim()} Reply STOP to opt out.`;
     // Waits for texting hours, like other texts that aren't about an order
-    await sendMarketing("broadcast", { smsMessage, texts: [{ phone }], emails: [] }, { body: smsMessage, phones: [phone] });
+    await sendMarketing("broadcast", { smsMessage, texts: [{ phone: how.text }], emails: [] }, { body: smsMessage, phones: [how.text] });
   }
 }
 
 /**
  * Admin → Customers → "Ask for a review": for someone with no order here (e.g.
  * a Hotplate customer). Their link isn't tied to an order. "Don't ask me" and
- * STOP still count.
+ * STOP still count, and someone who already left a review isn't asked again.
  */
 export async function requestReviewFromCustomer(input: { name?: string | null; email?: string | null; phone?: string | null }): Promise<ReviewRequestResult> {
   const email = (input.email ?? "").trim().toLowerCase();
@@ -213,13 +266,14 @@ export async function requestReviewFromCustomer(input: { name?: string | null; e
   if (email && (await prisma.reviewOptOut.findUnique({ where: { email } }))) {
     return { sent: false, reason: "They asked not to get review requests" };
   }
+  if (await alreadyReviewed(await whoIs(email, phone))) return { sent: false, reason: "They've already left a review" };
   const how = await channels(email, phone);
-  if (!how) return { sent: false, reason: "They replied STOP and have no email" };
+  if (!how) return { sent: false, reason: "They opted out (STOP, or don't ask for reviews)" };
   const { percent } = await reviewSettings();
   const token = crypto.randomBytes(18).toString("base64url");
   await prisma.reviewInvite.create({
     data: { token, name: input.name?.trim() || null, email: email || null, phone: phone || null, via: how.via },
   });
-  await sendReviewLink({ token, email, phone, how, name: input.name?.trim() || null, products: [], percent });
+  await sendReviewLink({ token, how, name: input.name?.trim() || null, products: [], percent: email ? percent : 0 });
   return { sent: true, via: how.via };
 }

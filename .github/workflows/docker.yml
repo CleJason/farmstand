@@ -359,6 +359,32 @@ jobs:
           echo "$pub" | grep -qi "reviewer@example.com" && { echo "email leaked"; exit 1; }
           echo "reviews ok"
 
+      - name: Review requests (customer's choice, never after a review)
+        env:
+          PGURL: postgresql://farmstand:smoketest@localhost:5432/farmstand
+        run: |
+          psql "$PGURL" -v ON_ERROR_STOP=1 <<SQL
+          UPDATE "Order" SET "guestPhone" = '5550100001' WHERE id = 'ro1';
+          INSERT INTO "Subscriber" (id, email, phone, "unsubscribeToken", "dropVia") VALUES
+            ('rs1', 'rtext@example.com', '5550100002', 'rst1', 'text'),
+            ('rs2', 'rboth@example.com', '5550100003', 'rst2', 'both'),
+            ('rs3', 'remail@example.com', '5550100004', 'rst3', 'email');
+          INSERT INTO "Order" (id, type, status, subtotal, total, "guestEmail", "guestPhone", "reviewDueAt", "updatedAt") VALUES
+            ('rq1', 'DROP', 'PICKED_UP', 500, 500, 'newaddress@example.com', '(555) 010-0001', now() - interval '6 minutes', now()),
+            ('rq2', 'DROP', 'PICKED_UP', 500, 500, 'rtext@example.com', '5550100002', now() - interval '5 minutes', now()),
+            ('rq3', 'DROP', 'PICKED_UP', 500, 500, 'rboth@example.com', '5550100003', now() - interval '4 minutes', now()),
+            ('rq4', 'DROP', 'PICKED_UP', 500, 500, NULL, '5550100004', now() - interval '3 minutes', now()),
+            ('rq5', 'DROP', 'PICKED_UP', 500, 500, 'rnone@example.com', '5550100005', now() - interval '2 minutes', now());
+          SQL
+          # The background check takes two a minute
+          for i in $(seq 1 60); do
+            left=$(psql "$PGURL" -tAc "SELECT count(*) FROM \"Order\" WHERE id LIKE 'rq%' AND \"reviewDueAt\" IS NOT NULL")
+            [ "$left" = "0" ] && break; sleep 5
+          done
+          sleep 5
+          got=$(psql "$PGURL" -tAc "SELECT string_agg(id || '=' || coalesce(\"reviewVia\", 'none'), ' ' ORDER BY id) FROM \"Order\" WHERE id LIKE 'rq%'")
+          echo "$got"; [ "$got" = "rq1=none rq2=text rq3=both rq4=email rq5=email" ] || { docker logs farmstand | tail -30; exit 1; }
+
       - name: Personal discount codes
         env:
           PGURL: postgresql://farmstand:smoketest@localhost:5432/farmstand
