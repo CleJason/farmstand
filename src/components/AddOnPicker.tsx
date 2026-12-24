@@ -22,10 +22,66 @@ export function AddOnChecklist({
 }) {
   const text = useText();
   if (addOns.length === 0) return null;
+  const groups = [...new Set(addOns.map((a) => a.group).filter(Boolean))] as string[];
+  const loose = addOns.filter((a) => !a.group);
+  /** Pick one of a group (or none, the regular): its others are dropped. */
+  const pick = (group: string, name: string | null) => {
+    const others = addOns.filter((a) => a.group === group).map((a) => a.name);
+    onChange([...chosen.filter((n) => !others.includes(n)), ...(name ? [name] : [])]);
+  };
   return (
     <div className="space-y-1">
-      <p className="text-xs font-bold text-[#2D1E18]">{text("addon.title")}</p>
-      {addOns.map((a) => {
+      {groups.map((g) => {
+        const options = addOns.filter((a) => a.group === g);
+        const current = options.find((a) => chosen.includes(a.name));
+        return (
+          <fieldset key={g} className="pb-1">
+            <legend className="text-xs font-bold text-[#2D1E18] mb-0.5">{g}</legend>
+            <label className="flex items-center gap-2 py-1.5 text-sm text-[#2D1E18] cursor-pointer">
+              <input type="radio" checked={!current} onChange={() => pick(g, null)} className="h-4 w-4 accent-amber-600" />
+              {text("addon.regular", { group: g.toLowerCase() })}
+            </label>
+            {options.map((a) => {
+              const max = a.max ?? 1;
+              const have = chosen.filter((n) => n === a.name).length;
+              return (
+                <div key={a.name} className="flex items-center justify-between gap-3 py-1.5 text-sm text-[#2D1E18]">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input type="radio" checked={have > 0} onChange={() => pick(g, a.name)} className="h-4 w-4 accent-amber-600" />
+                    {a.name}
+                    <span className="text-[#735D54]">{a.price > 0 ? `+${formatPrice(a.price)}${max > 1 ? " each" : ""}` : text("addon.free")}</span>
+                  </label>
+                  {have > 0 && max > 1 && (
+                    <span className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        aria-label={`Fewer ${a.name}`}
+                        disabled={have <= 1}
+                        onClick={() => onChange([...chosen.filter((n) => n !== a.name), ...Array(have - 1).fill(a.name)])}
+                        className="w-7 h-7 rounded-lg border border-stone-200 font-bold disabled:opacity-30"
+                      >
+                        -
+                      </button>
+                      <span className="w-5 text-center font-bold">{have}</span>
+                      <button
+                        type="button"
+                        aria-label={`More ${a.name}`}
+                        disabled={have >= max}
+                        onClick={() => onChange([...chosen, a.name])}
+                        className="w-7 h-7 rounded-lg bg-amber-600 text-white font-bold disabled:opacity-30"
+                      >
+                        +
+                      </button>
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </fieldset>
+        );
+      })}
+      {loose.length > 0 && <p className="text-xs font-bold text-[#2D1E18]">{text("addon.title")}</p>}
+      {loose.map((a) => {
         const max = a.max ?? 1;
         const have = chosen.filter((n) => n === a.name).length;
         const set = (n: number) => onChange([...chosen.filter((x) => x !== a.name), ...Array(n).fill(a.name)]);

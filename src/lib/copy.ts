@@ -302,6 +302,7 @@ export const COPY = {
   "box.add": { group: "Boxes & add-ons", label: "Box / add-ons: add button", default: "Add to order · {price}" },
   "addon.title": { group: "Boxes & add-ons", label: "Add-ons heading", default: "Add-ons (per item)" },
   "addon.free": { group: "Boxes & add-ons", label: "Free add-on", default: "free" },
+  "addon.regular": { group: "Boxes & add-ons", label: "Pick-one add-ons: the standard choice ({group})", default: "Regular {group}" },
   "addon.each": { group: "Boxes & add-ons", label: "Price each", default: "{price} each" },
   "addon.howMany": { group: "Boxes & add-ons", label: "How many", default: "How many" },
 

@@ -542,6 +542,9 @@ jobs:
           q=$(psql "$PGURL" -tAc "SELECT i.\"addOns\"->0->>'qty' FROM \"OrderItem\" i WHERE i.\"orderId\" = '$(jq -r .orderId /tmp/ao.json)'"); echo "saved qty: $q"; [ "$q" = "2" ] || exit 1
           c=$(ao '[{"dropProductId":"dp3","quantity":1,"addOns":["Extra icing","Extra icing","Extra icing","Extra icing"]}]'); echo "4 when 3 allowed -> $c"; [ "$c" = "400" ] || exit 1
           c=$(ao '[{"dropProductId":"dp3","quantity":1,"addOns":["Light icing"]}]'); echo "free light icing -> $c"; [ "$c" = "200" ] && [ "$(jq -r .total /tmp/ao.json)" = "500" ] || exit 1
+          psql "$PGURL" -c "UPDATE \"Product\" SET \"addOns\" = '[{\"name\":\"Extra icing\",\"price\":100,\"max\":3,\"group\":\"Icing\"},{\"name\":\"Light icing\",\"price\":0,\"group\":\"Icing\"}]' WHERE id = 'p3'"
+          c=$(ao '[{"dropProductId":"dp3","quantity":1,"addOns":["Light icing","Extra icing"]}]'); echo "light and extra together -> $c"; [ "$c" = "400" ] || exit 1
+          c=$(ao '[{"dropProductId":"dp3","quantity":1,"addOns":["Extra icing","Extra icing"]}]'); echo "2 extra in a pick-one -> $c"; [ "$c" = "200" ] && [ "$(jq -r .total /tmp/ao.json)" = "700" ] || exit 1
 
       - name: Container logs
         if: always()

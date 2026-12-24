@@ -2,10 +2,12 @@
  * Product add-ons: optional extras a customer can add (e.g. "Extra icing",
  * +$1.00 per item). On a product, `max` is how many of one a customer may add
  * to each item (1 = a checkbox, more = a count). On an order line, `qty` is
- * how many of it each item got. Each combination is its own cart line.
+ * how many of it each item got. Add-ons with the same `group` (e.g. "Icing":
+ * Light icing, Extra icing) are a pick-one: the customer keeps the regular
+ * one or takes one of them. Each combination is its own cart line.
  */
 
-export type AddOn = { name: string; price: number; max?: number; qty?: number }; // price in cents, for one, per item
+export type AddOn = { name: string; price: number; max?: number; qty?: number; group?: string }; // price in cents, for one, per item
 
 const MAX_ADD_ONS = 20;
 const MAX_EACH = 10;
@@ -23,6 +25,7 @@ export function productAddOns(value: unknown): AddOn[] {
       price: Math.round(Number(a?.price)),
       ...(a?.max !== undefined ? { max: count(a.max, 1) } : {}),
       ...(a?.qty !== undefined ? { qty: count(a.qty, 1) } : {}),
+      ...(String(a?.group ?? "").trim() ? { group: String(a.group).trim().slice(0, 30) } : {}),
     }))
     .filter((a) => a.name && Number.isInteger(a.price) && a.price >= 0)
     .slice(0, MAX_ADD_ONS);
@@ -36,7 +39,7 @@ export function cleanAddOns(input: unknown): AddOn[] {
   const seen = new Set<string>();
   return productAddOns(input)
     .filter((a) => !seen.has(a.name.toLowerCase()) && !!seen.add(a.name.toLowerCase()))
-    .map((a) => ({ name: a.name, price: a.price, max: a.max ?? 1 }));
+    .map((a) => ({ name: a.name, price: a.price, max: a.max ?? 1, ...(a.group ? { group: a.group } : {}) }));
 }
 
 /**
@@ -49,6 +52,14 @@ export function chosenAddOns(productName: string, offered: AddOn[], raw: unknown
   if (!Array.isArray(raw)) throw new Error("Invalid add-ons");
   const counts = new Map<string, number>();
   for (const n of raw.map(String)) counts.set(n, (counts.get(n) ?? 0) + 1);
+  // A pick-one group: only one of its add-ons
+  const groups = new Map<string, string>();
+  for (const n of counts.keys()) {
+    const g = offered.find((o) => o.name === n)?.group?.toLowerCase();
+    if (!g) continue;
+    if (groups.has(g)) throw new Error(`Pick either ${groups.get(g)} or ${n} for ${productName}, not both`);
+    groups.set(g, n);
+  }
   return [...counts].map(([n, qty]) => {
     const a = offered.find((o) => o.name === n);
     if (!a) throw new Error(`"${n}" isn't available for ${productName} anymore`);
