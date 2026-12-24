@@ -105,7 +105,7 @@ export default async function MyOrdersPage() {
                           <span className="block text-xs text-stone-500 pl-4">{describePicks(i.selections)}</span>
                         )}
                         {describeAddOns(i.addOns) && (
-                          <span className="block text-xs text-stone-500 pl-4">{describeAddOns(i.addOns)}</span>
+                          <span className="block text-xs text-stone-500 pl-4">{describeAddOns(i.addOns, i.quantity)}</span>
                         )}
                       </span>
                       <span className="text-stone-500">{formatPrice(i.priceAtPurchase * i.quantity)}</span>

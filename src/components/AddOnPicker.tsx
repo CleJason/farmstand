@@ -3,10 +3,14 @@
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { formatPrice } from "@/lib/utils";
-import type { AddOn } from "@/lib/addons";
+import { chosenTotal, type AddOn } from "@/lib/addons";
 import { useText } from "@/components/SiteProvider";
 
-/** Checkboxes for a product's extras (e.g. "Extra icing +$1.00"); used for products and boxes. */
+/**
+ * A product's extras (e.g. "Extra icing +$1.00"): a checkbox, or a count when
+ * more than one may be added per item. `chosen` lists a name once per one
+ * added. Used for products and boxes.
+ */
 export function AddOnChecklist({
   addOns,
   chosen,
@@ -21,20 +25,56 @@ export function AddOnChecklist({
   return (
     <div className="space-y-1">
       <p className="text-xs font-bold text-[#2D1E18]">{text("addon.title")}</p>
-      {addOns.map((a) => (
+      {addOns.map((a) => {
+        const max = a.max ?? 1;
+        const have = chosen.filter((n) => n === a.name).length;
+        const set = (n: number) => onChange([...chosen.filter((x) => x !== a.name), ...Array(n).fill(a.name)]);
+        if (max > 1) {
+          return (
+            <div key={a.name} className="flex items-center justify-between gap-3 py-1.5 text-sm text-[#2D1E18]">
+              <span>
+                {a.name}{" "}
+                <span className="text-[#735D54]">{a.price > 0 ? `+${formatPrice(a.price)} each` : text("addon.free")}</span>
+              </span>
+              <span className="flex items-center gap-2">
+                <button
+                  type="button"
+                  aria-label={`Fewer ${a.name}`}
+                  disabled={have === 0}
+                  onClick={() => set(have - 1)}
+                  className="w-7 h-7 rounded-lg border border-stone-200 font-bold disabled:opacity-30"
+                >
+                  -
+                </button>
+                <span className="w-5 text-center font-bold">{have}</span>
+                <button
+                  type="button"
+                  aria-label={`More ${a.name}`}
+                  disabled={have >= max}
+                  onClick={() => set(have + 1)}
+                  className="w-7 h-7 rounded-lg bg-amber-600 text-white font-bold disabled:opacity-30"
+                >
+                  +
+                </button>
+              </span>
+            </div>
+          );
+        }
+        return (
         <label key={a.name} className="flex items-center justify-between gap-3 py-1.5 text-sm text-[#2D1E18] cursor-pointer">
           <span className="flex items-center gap-2">
             <input
               type="checkbox"
               checked={chosen.includes(a.name)}
-              onChange={(e) => onChange(e.target.checked ? [...chosen, a.name] : chosen.filter((n) => n !== a.name))}
+              onChange={(e) => onChange(e.target.checked ? [...chosen.filter((n) => n !== a.name), a.name] : chosen.filter((n) => n !== a.name))}
               className="h-4 w-4 accent-amber-600"
             />
             {a.name}
           </span>
           <span className="text-[#735D54]">{a.price > 0 ? `+${formatPrice(a.price)}` : text("addon.free")}</span>
         </label>
-      ))}
+        );
+      })}
     </div>
   );
 }
@@ -58,7 +98,7 @@ export default function AddOnPicker({
   const text = useText();
   const [chosen, setChosen] = useState<string[]>([]);
   const [qty, setQty] = useState(1);
-  const each = price + addOns.filter((a) => chosen.includes(a.name)).reduce((s, a) => s + a.price, 0);
+  const each = price + chosenTotal(addOns, chosen);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();

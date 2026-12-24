@@ -49,7 +49,7 @@ type NamedItem = {
 export function notificationItems(items: NamedItem[]) {
   return items.map((i) => {
     const name = i.dropProduct?.product.name ?? i.farmstandItem?.name ?? i.name ?? "Item";
-    const details = [describePicks(i.selections), describeAddOns(i.addOns)].filter(Boolean).join("; ");
+    const details = [describePicks(i.selections), describeAddOns(i.addOns, i.quantity)].filter(Boolean).join("; ");
     return { name: details ? `${name} (${details})` : name, quantity: i.quantity, price: i.priceAtPurchase };
   });
 }

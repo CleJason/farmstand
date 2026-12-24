@@ -20,7 +20,7 @@ interface Product {
   boxSize: number | null;
   boxOptions: string[];
   boxGroups?: unknown;
-  addOns: { name: string; price: number }[];
+  addOns: { name: string; price: number; max?: number }[];
 }
 
 // One section of a bundle, as typed
@@ -46,7 +46,7 @@ export default function AdminProductsPage() {
   const [useSections, setUseSections] = useState(false);
   const [sections, setSections] = useState<SectionForm[]>([]);
   // Add-ons as typed: name + dollars
-  const [addOns, setAddOns] = useState<{ name: string; price: string }[]>([]);
+  const [addOns, setAddOns] = useState<{ name: string; price: string; max: string }[]>([]);
   // Costs: the recipes one of this product uses (saved with the product)
   const costs = useCostsData(showModal);
   const [tags, setTags] = useState<RecipeTag[] | null>(null);
@@ -112,7 +112,7 @@ export default function AdminProductsPage() {
     const groups = productBoxGroups(product.boxGroups);
     setUseSections(groups.length > 0);
     setSections(groups.map((g) => ({ label: g.label, size: String(g.size), options: g.options.join("\n"), allSame: g.allSame })));
-    setAddOns((product.addOns ?? []).map((a) => ({ name: a.name, price: (a.price / 100).toFixed(2) })));
+    setAddOns((product.addOns ?? []).map((a) => ({ name: a.name, price: (a.price / 100).toFixed(2), max: String(a.max ?? 1) })));
     setTags(null);
     setChoiceTags({});
     setOpenChoice(null);
@@ -163,7 +163,7 @@ export default function AdminProductsPage() {
       boxGroups: inSections ? sections : [],
       addOns: addOns
         .filter((a) => a.name.trim())
-        .map((a) => ({ name: a.name.trim(), price: Math.round((Number(a.price) || 0) * 100) })),
+        .map((a) => ({ name: a.name.trim(), price: Math.round((Number(a.price) || 0) * 100), max: Math.min(10, Math.max(1, Math.round(Number(a.max) || 1))) })),
     };
     try {
       const res = editingId
@@ -357,7 +357,7 @@ export default function AdminProductsPage() {
                 )}
                 {product.addOns?.length > 0 && (
                   <p className="text-[11px] text-amber-700 mt-0.5">
-                    Add-ons: {product.addOns.map((a) => `${a.name} +${formatPrice(a.price)}`).join(", ")}
+                    Add-ons: {product.addOns.map((a) => `${a.name} +${formatPrice(a.price)}${(a.max ?? 1) > 1 ? ` (up to ${a.max})` : ""}`).join(", ")}
                   </p>
                 )}
                 <div className="mt-3 pt-3 border-t border-stone-100 flex items-center justify-between">
@@ -578,7 +578,8 @@ export default function AdminProductsPage() {
                 <div>
                   <span className="block text-sm font-medium text-stone-800">Add-ons</span>
                   <span className="block text-xs text-stone-500">
-                    Extras customers can tick, like &quot;Extra icing&quot;. The price is added per item.
+                    Extras like &quot;Extra icing&quot; or a free &quot;Light icing&quot;. The price is added per item. &quot;Up to&quot; is how many
+                    of it a customer can add to each item (1 = a checkbox).
                   </span>
                 </div>
                 {addOns.map((a, i) => (
@@ -599,6 +600,19 @@ export default function AdminProductsPage() {
                       placeholder="$ 1.00"
                       className="w-24 text-sm px-3 py-2 border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500/30"
                     />
+                    <label className="flex items-center gap-1 text-xs text-stone-500 whitespace-nowrap">
+                      up to
+                      <input
+                        type="number"
+                        min="1"
+                        max="10"
+                        step="1"
+                        value={a.max}
+                        onChange={(e) => setAddOns(addOns.map((x, j) => (j === i ? { ...x, max: e.target.value } : x)))}
+                        aria-label="How many per item"
+                        className="w-14 text-sm px-2 py-2 border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500/30"
+                      />
+                    </label>
                     <button
                       type="button"
                       aria-label="Remove add-on"
@@ -634,7 +648,7 @@ export default function AdminProductsPage() {
                 ))}
                 <button
                   type="button"
-                  onClick={() => setAddOns([...addOns, { name: "", price: "" }])}
+                  onClick={() => setAddOns([...addOns, { name: "", price: "", max: "1" }])}
                   className="text-xs font-semibold text-amber-700 hover:underline"
                 >
                   + Add an add-on

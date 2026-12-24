@@ -279,7 +279,7 @@ export default function AdminTodayPage() {
                         <ul className="min-w-0 space-y-0.5 text-stone-700">
                           {o.items.map((i) => {
                             const picks = describePicks(i.selections);
-                            const extras = describeAddOns(i.addOns);
+                            const extras = describeAddOns(i.addOns, i.quantity);
                             return (
                               <li key={i.id}>
                                 <span className="font-semibold text-stone-900">{i.quantity}×</span> {itemName(i)}

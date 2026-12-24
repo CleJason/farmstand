@@ -71,7 +71,7 @@ export function bakeList(orders: Order[]): BakeLine[] {
         for (const p of item.selections as { name: string; quantity: number }[]) bump(p.name, p.quantity * item.quantity);
       }
       if (Array.isArray(item.addOns)) {
-        for (const a of item.addOns as { name: string }[]) bump(`+ ${a.name}`, item.quantity);
+        for (const a of item.addOns as { name: string; qty?: number }[]) bump(`+ ${a.name}`, item.quantity * (a.qty ?? 1));
       }
       lines.set(name, line);
     }

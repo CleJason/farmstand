@@ -1,10 +1,11 @@
 import { prisma } from "@/lib/prisma";
+import { addOnNames, addOnQty, productAddOns, type AddOn } from "@/lib/addons";
 import { isPaidStatus } from "@/lib/pickup";
 import { loadCosts } from "@/lib/costs-data";
 import { costsAsOf } from "@/lib/costs-asof";
 import { groupLinks, linkedCost, soldItemCost } from "@/lib/costs-plan";
 
-type SoldItem = { name: string; quantity: number; picks?: { name: string; quantity: number }[]; addOns?: { name: string; price: number }[] };
+type SoldItem = { name: string; quantity: number; picks?: { name: string; quantity: number }[]; addOns?: AddOn[] };
 
 export type SaleRow = {
   date: string;
@@ -53,7 +54,7 @@ export async function accounting(from: Date, to: Date) {
     perItem = asOf(on);
     let total = 0;
     for (const i of items) {
-      const c = soldItemCost(i.name, i.picks, itemCost, i.addOns?.map((a) => a.name));
+      const c = soldItemCost(i.name, i.picks, itemCost, addOnNames(i.addOns));
       if (c === null) return null;
       total += c * i.quantity;
     }
@@ -71,15 +72,15 @@ export async function accounting(from: Date, to: Date) {
       name: i.dropProduct?.product.name ?? i.farmstandItem?.name ?? i.name ?? (o.type === "GIFT" ? "Gift card" : "Item"),
       quantity: i.quantity,
       picks: Array.isArray(i.selections) ? (i.selections as { name: string; quantity: number }[]) : undefined,
-      addOns: Array.isArray(i.addOns) ? (i.addOns as { name: string; price: number }[]) : undefined,
+      addOns: Array.isArray(i.addOns) ? productAddOns(i.addOns) : undefined,
     }));
     // By product: each add-on is its own line ("+ Extra Icing"), taken out of its item's amount
     const lines = o.items.flatMap((i, n) => {
       const extras = items[n].addOns ?? [];
-      const extraEach = extras.reduce((s, a) => s + (Number(a.price) || 0), 0);
+      const extraEach = extras.reduce((s, a) => s + a.price * addOnQty(a), 0);
       return [
         { name: items[n].name, quantity: i.quantity, amount: ((i.priceAtPurchase - extraEach) * i.quantity) / 100 },
-        ...extras.map((a) => ({ name: `+ ${a.name}`, quantity: i.quantity, amount: ((Number(a.price) || 0) * i.quantity) / 100 })),
+        ...extras.map((a) => ({ name: `+ ${a.name}`, quantity: i.quantity * addOnQty(a), amount: (a.price * addOnQty(a) * i.quantity) / 100 })),
       ];
     });
     sales.push({

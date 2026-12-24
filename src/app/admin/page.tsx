@@ -604,7 +604,7 @@ export default function AdminDashboardPage() {
                           <span className="block pl-4 text-stone-500">{describePicks(item.selections)}</span>
                         )}
                         {describeAddOns(item.addOns) && (
-                          <span className="block pl-4 font-semibold text-amber-800">{describeAddOns(item.addOns)}</span>
+                          <span className="block pl-4 font-semibold text-amber-800">{describeAddOns(item.addOns, item.quantity)}</span>
                         )}
                       </span>
                       <span className="text-stone-500">

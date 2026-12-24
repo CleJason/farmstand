@@ -534,6 +534,14 @@ jobs:
           echo "rolls with and without icing -> $c $(cat /tmp/ao.json)"; [ "$c" = "200" ] || exit 1
           [ "$(jq -r .total /tmp/ao.json)" = "1700" ] || { echo "Expected 2x600 + 500"; exit 1; }
           c=$(ao '[{"dropProductId":"dp3","quantity":1,"addOns":["Sprinkles"]}]'); echo "unknown add-on -> $c"; [ "$c" = "400" ] || exit 1
+          c=$(ao '[{"dropProductId":"dp3","quantity":1,"addOns":["Extra icing","Extra icing"]}]'); echo "2 icing when only 1 allowed -> $c"; [ "$c" = "400" ] || exit 1
+          psql "$PGURL" -c "UPDATE \"Product\" SET \"addOns\" = '[{\"name\":\"Extra icing\",\"price\":100,\"max\":3},{\"name\":\"Light icing\",\"price\":0}]' WHERE id = 'p3'"
+          c=$(ao '[{"dropProductId":"dp3","quantity":3,"addOns":["Extra icing","Extra icing"]}]')
+          echo "3 rolls, 2 icing each -> $c $(cat /tmp/ao.json)"; [ "$c" = "200" ] || exit 1
+          [ "$(jq -r .total /tmp/ao.json)" = "2100" ] || { echo "Expected 3 x (500 + 2x100)"; exit 1; }
+          q=$(psql "$PGURL" -tAc "SELECT i.\"addOns\"->0->>'qty' FROM \"OrderItem\" i WHERE i.\"orderId\" = '$(jq -r .orderId /tmp/ao.json)'"); echo "saved qty: $q"; [ "$q" = "2" ] || exit 1
+          c=$(ao '[{"dropProductId":"dp3","quantity":1,"addOns":["Extra icing","Extra icing","Extra icing","Extra icing"]}]'); echo "4 when 3 allowed -> $c"; [ "$c" = "400" ] || exit 1
+          c=$(ao '[{"dropProductId":"dp3","quantity":1,"addOns":["Light icing"]}]'); echo "free light icing -> $c"; [ "$c" = "200" ] && [ "$(jq -r .total /tmp/ao.json)" = "500" ] || exit 1
 
       - name: Container logs
         if: always()

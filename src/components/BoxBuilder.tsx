@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { formatPrice } from "@/lib/utils";
 import type { BoxGroup, BoxPick } from "@/lib/box";
-import type { AddOn } from "@/lib/addons";
+import { chosenTotal, type AddOn } from "@/lib/addons";
 import { AddOnChecklist } from "@/components/AddOnPicker";
 import { useText } from "@/components/SiteProvider";
 
@@ -200,7 +200,7 @@ export default function BoxBuilder({
             {left > 0
               ? text("box.chooseMore", { count: left })
               : text("box.add", {
-                  price: formatPrice(price + addOns.filter((a) => extras.includes(a.name)).reduce((s, a) => s + a.price, 0)),
+                  price: formatPrice(price + chosenTotal(addOns, extras)),
                 })}
           </button>
         </div>

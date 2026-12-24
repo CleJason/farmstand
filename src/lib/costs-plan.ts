@@ -116,12 +116,12 @@ export async function soldInDrop(dropId: string): Promise<Map<string, Sold>> {
         const prev = entry.picks.get(pk);
         entry.picks.set(pk, { name: prev?.name ?? String(p.name), quantity: (prev?.quantity ?? 0) + Number(p.quantity) * i.quantity });
       }
-      const extras = Array.isArray(i.addOns) ? (i.addOns as { name?: string }[]) : [];
+      const extras = Array.isArray(i.addOns) ? (i.addOns as { name?: string; qty?: number }[]) : [];
       for (const a of extras) {
         if (!a?.name) continue;
         const ak = linkKey(String(a.name));
         const prev = entry.addOns.get(ak);
-        entry.addOns.set(ak, { name: prev?.name ?? String(a.name), quantity: (prev?.quantity ?? 0) + i.quantity });
+        entry.addOns.set(ak, { name: prev?.name ?? String(a.name), quantity: (prev?.quantity ?? 0) + i.quantity * (Number(a.qty) || 1) });
       }
       sold.set(k, entry);
     }

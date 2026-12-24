@@ -83,7 +83,7 @@ function boxTally(drop: Drop) {
       if (Array.isArray(item.selections)) {
         for (const pick of item.selections as BoxPick[]) add(item.dropProductId, pick.name, pick.quantity * item.quantity);
       }
-      for (const a of productAddOns(item.addOns)) add(item.dropProductId, `+ ${a.name}`, item.quantity);
+      for (const a of productAddOns(item.addOns)) add(item.dropProductId, `+ ${a.name}`, item.quantity * (a.qty ?? 1));
     }
   }
   return drop.dropProducts

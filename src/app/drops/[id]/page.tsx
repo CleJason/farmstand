@@ -14,7 +14,7 @@ import LegalFooter from "@/components/LegalFooter";
 import BoxBuilder from "@/components/BoxBuilder";
 import AddOnPicker from "@/components/AddOnPicker";
 import ProductDetails from "@/components/ProductDetails";
-import { addOnsKey, productAddOns } from "@/lib/addons";
+import { addOnsKey, chosenTotal, describeChosen, productAddOns } from "@/lib/addons";
 import SpamHint from "@/components/SpamHint";
 import Countdown from "@/components/Countdown";
 import { forget, loadSaved, type OpenCheckout, save } from "@/lib/saved-cart";
@@ -199,7 +199,7 @@ export default function DropDetailPage() {
 
   // Price of one item on a line: the product plus any add-ons chosen
   const unitPrice = (dp: DropDetails["dropProducts"][number], addOns?: string[]) =>
-    priceOf(dp) + productAddOns(dp.product.addOns).filter((a) => addOns?.includes(a.name)).reduce((s, a) => s + a.price, 0);
+    priceOf(dp) + chosenTotal(productAddOns(dp.product.addOns), addOns);
 
   const cartTotal = cart.reduce((sum, l) => {
     const dp = drop?.dropProducts.find((p) => p.id === l.dropProductId);
@@ -618,7 +618,7 @@ export default function DropDetailPage() {
                         className="flex items-center justify-between gap-3 bg-[#FAF6F0] border border-[#E8DFD5] rounded-xl px-3 py-2"
                       >
                         <p className="text-xs text-[#2D1E18] min-w-0">
-                          {[describePicks(l.selections), l.addOns?.map((a) => `+ ${a}`).join(", ")].filter(Boolean).join(" · ") ||
+                          {[describePicks(l.selections), describeChosen(l.addOns)].filter(Boolean).join(" · ") ||
                             text("drop.regular")}
                           {l.addOns?.length ? (
                             <span className="text-[#8A756C]">
